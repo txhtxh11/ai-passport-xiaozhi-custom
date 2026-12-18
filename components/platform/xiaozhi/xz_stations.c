@@ -23,6 +23,23 @@ static const preset_t presets[] = {
     {"全国", "中国之声", "央广中国之声|中央人民广播电台中国之声", "15318317"},
     {"全国", "怀旧音乐广播", "怀旧音乐|怀旧音乐广播", "4804"},
     {"上海", "第一财经广播", "第一财经|上海第一财经", "276"},
+    /* Verified direct-MP3 presets for Shaoguan and Changsha (2026-12-18).
+     * These use the provider's public HTTP live endpoint, like the original
+     * presets above. Entries below with an http:// value in "id" are copied
+     * verbatim by xz_radio_select(); numeric ids still use Qingting's URL.
+     * Changsha News FM105 is intentionally absent: its direct MP3 is dead and
+     * the working radio.cn source is HLS/AAC, which this MP3-only player does
+     * not decode. */
+    {"韶关", "韶关综合广播", "韶关综合|韶关电台|韶关广播|FM105.7|105.7|FM89.1|89.1",
+     "http://lhttp-hw.qtfm.cn/live/5022074/64k.mp3"},
+    {"长沙", "长沙交通广播", "长沙交通|长沙交通电台|交通1061|FM106.1|106.1",
+     "http://lhttp-hw.qtfm.cn/live/3967/64k.mp3"},
+    {"长沙", "长沙城市之声", "长沙城市之声|城市之声|音乐优电台|FM101.7|101.7",
+     "http://lhttp-hw.qtfm.cn/live/4237/64k.mp3"},
+    {"长沙", "长沙音乐广播", "长沙音乐|长沙音乐电台|Big Radio|BigRadio|快乐886|FM88.6|88.6",
+     "http://lhttp.qingting.fm/live/20847/64k.mp3"},
+    {"长沙", "长沙925电台", "长沙925|925电台|望城电台|FM92.5|92.5",
+     "http://lhttp.qingting.fm/live/5022076/64k.mp3"},
 };
 enum { PRESETS = sizeof presets / sizeof presets[0], MAX_EXTRA = 9, PAGE = 3 };
 static uint8_t matches[PRESETS + MAX_EXTRA];
@@ -272,10 +289,17 @@ const xz_station_t *xz_radio_select(int step) {
     strcpy(selected.url, extra[i - PRESETS]->url);
   } else {
     snprintf(selected.name, sizeof selected.name, "%s", presets[i].name);
-    // Provider's public HTTP endpoint, also used by Passport OS. No user
-    // credentials are sent. Directory-supplied HTTPS URLs remain unchanged.
-    snprintf(selected.url, sizeof selected.url, "http://lhttp.qingting.fm/live/%s/64k.mp3",
-             presets[i].id);
+    if (!strncmp(presets[i].id, "http://", 7) || !strncmp(presets[i].id, "https://", 8)) {
+      // Preset already carries a full live-stream URL for the local MP3 decoder.
+      if (!direct(presets[i].id))
+        return NULL;
+      snprintf(selected.url, sizeof selected.url, "%s", presets[i].id);
+    } else {
+      // Provider's public HTTP endpoint, also used by Passport OS. No user
+      // credentials are sent. Directory-supplied HTTPS URLs remain unchanged.
+      snprintf(selected.url, sizeof selected.url, "http://lhttp.qingting.fm/live/%s/64k.mp3",
+               presets[i].id);
+    }
   }
   return &selected;
 }
