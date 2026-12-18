@@ -55,7 +55,12 @@ typedef struct {
 enum {
   RADIO_SLAB_BYTES = 4096u,
   RADIO_INLINE_SLABS = 2u,
-  RADIO_MAX_SLABS = 8u,
+  /* Four slabs = 16 KiB at most (two inline, one RTC, one heap when RTC is
+   * available). First-fill prefill remains 12 KiB, but retries can no longer
+   * consume the heap headroom the MP3 decoder needs to initialise. A sixth
+   * slab (24 KiB total) was observed to precede decoder allocation failure
+   * after a network reconnect. */
+  RADIO_MAX_SLABS = 4u,
   RADIO_DMA_RESERVE_BYTES = 26u * 1024u,
   RADIO_PREFILL_MAX_BYTES = 12u * 1024u,
 };
