@@ -22,7 +22,7 @@ static const lv_image_dsc_t install_wechat_code = {
              .w = WECHAT_CODE_SIZE, .h = WECHAT_CODE_SIZE, .stride = WECHAT_CODE_SIZE / 8},
   .data_size = sizeof wechat_code, .data = wechat_code
 };
-enum { MENU_WIFI, MENU_VOLUME, MENU_INTERRUPT, MENU_AGENT, MENU_BRIGHTNESS, MENU_SLEEP,
+enum { MENU_WIFI, MENU_VOLUME, MENU_CITYFM, MENU_INTERRUPT, MENU_AGENT, MENU_BRIGHTNESS, MENU_SLEEP,
        MENU_INSTALL, MENU_UPDATE, MENU_RETURN };
 typedef struct {
   unsigned action;
@@ -31,6 +31,7 @@ typedef struct {
 static const setting_item_t settings_items[] = {
   {MENU_WIFI, XZ_T("Wi-Fi Setup", "重新配网"), LV_SYMBOL_WIFI},
   {MENU_VOLUME, XZ_T("Volume", "调整音量"), LV_SYMBOL_VOLUME_MAX},
+  {MENU_CITYFM, XZ_T("City Radio", "城市之声"), LV_SYMBOL_AUDIO},
   {MENU_INTERRUPT, XZ_T("Interrupt", "打断方式"), LV_SYMBOL_PAUSE},
   {MENU_AGENT, XZ_T("Agent Setup", "智能体设置"), LV_SYMBOL_SETTINGS},
   {MENU_BRIGHTNESS, XZ_T("Brightness", "屏幕亮度"), LV_SYMBOL_EYE_OPEN},
@@ -905,6 +906,7 @@ ui_xz_action_t ui_xiaozhi_key(ui_play_key_t key, unsigned *avatar) {
       unsigned s = item_at(X.selection)->action;
       X.selection = 0;
       X.setting_error = false;
+      if (s == MENU_CITYFM) return UI_XZ_CITYFM;
       if (s == MENU_UPDATE) return begin_update_check();
       if (XZ_INSTALLER_ENTRY_ENABLED && s == MENU_INSTALL) {
         X.page = INSTALL_GUIDE;

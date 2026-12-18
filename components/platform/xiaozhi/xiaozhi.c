@@ -55,6 +55,7 @@ static bool set_title(const char *name) {
   return saved;
 }
 static atomic_bool running, cancel, requested_talk;
+static atomic_bool city_hold;
 // Foreground input can interrupt a metadata probe without ending the voice worker.
 static atomic_bool idle_probe_cancel;
 typedef enum { WORK_CLOSED, WORK_IDLE, WORK_VOICE, WORK_UPDATE, WORK_SETUP } worker_mode_t;
@@ -243,6 +244,13 @@ void xiaozhi_stop(void) {
   atomic_store(&cancel, true);
   atomic_store(&idle_probe_cancel, true);
   taskEXIT_CRITICAL(&guard);
+}
+void xiaozhi_stop_for_city(void) {
+  atomic_store(&city_hold, true);
+  xiaozhi_stop();
+}
+void xiaozhi_resume_after_city(void) {
+  if (atomic_exchange(&city_hold, false)) xz_wifi_close();
 }
 static bool request_worker_mode(worker_mode_t mode) {
   taskENTER_CRITICAL(&guard);
@@ -1727,7 +1735,8 @@ static void run(void *arg) {
     // An interrupted setup can leave a partial AP/STA even before DHCP.
     if (!wifi_up && (mode == WORK_VOICE || mode == WORK_UPDATE || mode == WORK_SETUP)) xz_wifi_close();
   }
-  xz_wifi_close();
+  if (atomic_load(&city_hold)) ESP_LOGI(TAG, "city radio: voice stopped, STA network retained");
+  else xz_wifi_close();
   finish_status();
   ESP_LOGI(TAG, "voice cleanup heap=%u stack_free=%u",
            (unsigned)esp_get_free_heap_size(),
@@ -1747,13 +1756,17 @@ static void prepare_aes_interrupt(void) {
   mbedtls_aes_free(&context); // Clears the local context; the SDK retains its IRQ.
 }
 static void restore_radio(void) {
-  if (radio_owned && config.resume_radio && !config.resume_radio()) {
-    working.restart_required = true;
-    working.stage = XZ_STAGE_DEVICE;
-    status(XZ_ERROR, XZ_T("Bluetooth error, restart", "蓝牙暂不可用，请重启设备"));
-    ESP_LOGE(TAG, "BLE restore failed; restart device");
+  if (radio_owned) {
+    // City Radio is exclusive: keep NimBLE paused until voice actually starts
+    // again. Its pause is idempotent, so the normal start path can reclaim it.
+    if (!atomic_load(&city_hold) && config.resume_radio && !config.resume_radio()) {
+      working.restart_required = true;
+      working.stage = XZ_STAGE_DEVICE;
+      status(XZ_ERROR, XZ_T("Bluetooth error, restart", "蓝牙暂不可用，请重启设备"));
+      ESP_LOGE(TAG, "BLE restore failed; restart device");
+    }
+    radio_owned = false;
   }
-  radio_owned = false;
 }
 void xiaozhi_service(void) {
   if (!voice_task || !atomic_load(&worker_finished)) return;

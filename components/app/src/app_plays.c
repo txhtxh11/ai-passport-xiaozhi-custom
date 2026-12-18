@@ -2,6 +2,7 @@
 #include "presentation/ui_xiaozhi.h"
 #include "presentation/companion_resources.h"
 #include "app/app_plays.h"
+#include "app/cityfm.h"
 #include "platform/board_config.h"
 #include "platform/platform_factory.h"
 #include "platform/platform_clicker.h"
@@ -22,6 +23,7 @@
 #include <string.h>
 
 enum { PLAY_CLOSED = -2, PLAY_MENU = -1 };
+enum { UI_PLAY_CITYFM = 100 }; // private app-worker mode, not a generic selector entry
 typedef enum { EVENT_KEY, EVENT_SELECT, EVENT_VOICE_CHECK } event_kind_t;
 typedef struct { event_kind_t kind; int value, argument; uint64_t at_ms; uint32_t generation; } play_event_t;
 static const char *TAG = "plays";
@@ -44,6 +46,7 @@ static bool xz_confirm_armed;
 static xz_installer_status_t installer_status = XZ_INSTALLER_CHECKING;
 static bool xz_update_next;
 static bool xz_restart, xz_setup, xz_leaving, xz_exit_fault_shown;
+static bool city_pending;
 // Only the plays worker writes this bit. The old Wi-Fi profile stays intact
 // if a card in manual setup sleeps before the user submits a new network.
 RTC_DATA_ATTR static bool resume_setup_after_sleep;
@@ -277,6 +280,28 @@ static void button(const play_event_t *event) {
         platform_lvgl_unlock();
         return;
     }
+    if (mode == UI_PLAY_CITYFM) {
+        if (index == 0 && kind == HAL_BTN_PRESS) { cityfm_key(0); return; }
+        if (index == 1 && kind == HAL_BTN_PRESS) { cityfm_key(1); return; }
+        if (index == 2 && kind == HAL_BTN_CLICK) { cityfm_key(2); return; }
+        if (index == 2 && kind == HAL_BTN_LONG) {
+            cityfm_stop();
+            xiaozhi_resume_after_city();
+            if (!platform_lvgl_lock(300)) return;
+            ui_cityfm_close();
+            xz_confirm_armed = false; xz_update_next = false;
+            xz_restart = true; xz_setup = false; xz_leaving = false; xz_exit_fault_shown = false;
+            xz_view_t initial; xiaozhi_snapshot(&initial); initial.phase = XZ_BOOT;
+            initial.detail[0] = 0; initial.output_active = false;
+            atomic_store(&active, UI_PLAY_XIAOZHI);
+            atomic_fetch_add(&input_generation, 1);
+            ui_xiaozhi_open(&initial, companion_avatar(initial.avatar));
+            if (C.voice_opened) C.voice_opened(C.user);
+            platform_lvgl_unlock();
+            return;
+        }
+        return;
+    }
     if (mode == UI_PLAY_XIAOZHI) {
         if (xz_leaving) return;
         ui_play_key_t key;
@@ -320,6 +345,15 @@ static void button(const play_event_t *event) {
             xz_setup = false;
         }
         else if (action == UI_XZ_TALK) xiaozhi_talk();
+        else if (action == UI_XZ_CITYFM) {
+            // Stop cloud/voice/codecs first. The worker switches screens only
+            // after xiaozhi_stopped(), then gives both audio and the CPU to the
+            // small independent city-radio task.
+            xz_confirm_armed = false; xz_update_next = false; xz_restart = false;
+            xz_setup = false; xz_leaving = false;
+            city_pending = true;
+            xiaozhi_stop_for_city();
+        }
         else if (action == UI_XZ_RADIO_PREV || action == UI_XZ_RADIO_NEXT) xiaozhi_radio_step(action == UI_XZ_RADIO_PREV ? -1 : 1);
         else if (action == UI_XZ_BEGIN_SETUP) xiaozhi_begin_setup();
         else if (action == UI_XZ_INTERRUPT) xiaozhi_interrupt();
@@ -404,6 +438,8 @@ static void refresh(uint64_t now) {
         ui_click_view_t view = {.phone_mode = clicker_phone, .touch_mode = clicker_touch, .scroll_reversed = clicker_scroll_reversed, .status = (ui_click_status_t)snapshot.status,
             .sent = snapshot.sent, .failed = snapshot.failed, .name = snapshot.name};
         ui_plays_clicker(&view);
+    } else if (mode == UI_PLAY_CITYFM) {
+        ui_cityfm_update();
     } else if (mode == UI_PLAY_XIAOZHI) {
         ui_device_preferences();
         xz_view_t view; xiaozhi_snapshot(&view);
@@ -451,6 +487,17 @@ static void worker(void *arg) {
     uint32_t pending_launch_generation = 0;
     for (;;) {
         xiaozhi_service();
+        if (city_pending && xiaozhi_stopped()) {
+            city_pending = false;
+            if (atomic_load(&active) == UI_PLAY_XIAOZHI && platform_lvgl_lock(300)) {
+                ui_xiaozhi_close();
+                ui_cityfm_open();
+                atomic_store(&active, UI_PLAY_CITYFM);
+                atomic_fetch_add(&input_generation, 1);
+                platform_lvgl_unlock();
+                cityfm_start();
+            }
+        }
         if (voice_check_return_home && atomic_load(&active) == PLAY_CLOSED) {
             voice_check_deadline = 0; voice_check_return_home = false;
             atomic_store(&voice_check_pending, false);
@@ -581,7 +628,7 @@ static void worker(void *arg) {
             continue;
         }
         int page = atomic_load(&active);
-        unsigned interval = page == UI_PLAY_ANSWER ? 50 : page == UI_PLAY_XIAOZHI ? 100 : 500;
+        unsigned interval = page == UI_PLAY_ANSWER ? 50 : page == UI_PLAY_XIAOZHI ? 100 : page == UI_PLAY_CITYFM ? 250 : 500;
         bool output_active = page == UI_PLAY_XIAOZHI && xiaozhi_output_active();
         if (output_active != last_output_active || now >= last_render + interval) {
             refresh(now); last_render = now; last_output_active = output_active;
@@ -591,6 +638,7 @@ static void worker(void *arg) {
 bool app_plays_init(const app_plays_config_t *config) {
     if (!config || queue) return false;
     C = *config;
+    cityfm_init(&C);
     xz_config_t voice = {.audio = C.audio, .acquire_audio = C.acquire_audio,
         .release_audio = C.release_audio, .portal_activity = C.portal_activity,
         .pause_radio = platform_ble_voice_pause,

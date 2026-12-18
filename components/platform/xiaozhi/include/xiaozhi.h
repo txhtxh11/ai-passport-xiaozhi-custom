@@ -60,6 +60,10 @@ bool xiaozhi_switch_setup(void);
 // service reclaims the finished voice task before rebuilding Bluetooth.
 void xiaozhi_service(void);
 void xiaozhi_stop(void); /* nonblocking cancellation, safe under LVGL lock */
+// Stop cloud/voice/codecs but retain the already connected STA netif + lwIP
+// DNS for the exclusive city-radio player. resume_after_city closes it again.
+void xiaozhi_stop_for_city(void);
+void xiaozhi_resume_after_city(void);
 bool xiaozhi_stopped(
     void); /* true only after all network/audio resources released */
 void xiaozhi_talk(void); /* End audio and park on the online portrait. */
